@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pocket Option Scanner</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10151f;color:#fff;font-family:Arial;padding:18px}
+h2{text-align:center;color:#39d9a0}
+.card{background:#1b2534;padding:16px;border-radius:15px;margin:14px 0}
+button,.upload{display:block;width:100%;padding:15px;border:0;
+border-radius:10px;background:#20b987;color:#071b16;
+font-size:17px;font-weight:bold;text-align:center;margin-top:12px}
+input{width:100%;margin-top:12px}
+img{width:100%;max-height:350px;object-fit:contain;margin-top:12px;border-radius:10px}
+.result{font-size:23px;text-align:center;font-weight:bold;padding:18px}
+.small{color:#b8c4d5;font-size:14px;line-height:1.8}
+.value{color:#39d9a0}
+</style>
+</head>
+<body>
+<h2>POCKET OPTION SCANNER</h2>
+<p style="text-align:center">محلل صور الشارت - نسخة مجانية تجريبية</p>
+
+<div class="card">
+<label class="upload" for="photo">📷 اختر صورة الشارت من ألبوم الصور</label>
+<input id="photo" type="file" accept="image/*">
+<img id="preview" hidden>
+<button id="analyze" disabled>ابدأ تحليل الصورة</button>
+<p id="status" class="small"></p>
+</div>
+
+<div class="card">
+<h3>البيانات المستخرجة</h3>
+<p>الزوج: <span id="pair" class="value">—</span></p>
+<p>السعر: <span id="price" class="value">—</span></p>
+<p>الفريم: <span id="frame" class="value">—</span></p>
+<p>العائد: <span id="payout" class="value">—</span></p>
+</div>
+
+<div class="card">
+<h3>نتيجة التحليل</h3>
+<div id="signal" class="result">في انتظار الصورة</div>
+<p>المدة: <span id="duration" class="value">—</span></p>
+<p id="reason" class="small">ارفع صورة واضحة للشارت للبدء.</p>
+</div>
+
+<p class="small">
+تنبيه: هذه أداة تجريبية لفحص الصورة وليست ذكاءً اصطناعيًا يتنبأ بالسوق.
+لا توجد إشارة مضمونة ولا تستخدم النتيجة وحدها لفتح صفقة حقيقية.
+</p>
+
+<script>
+const photo=document.getElementById('photo');
+const preview=document.getElementById('preview');
+const analyze=document.getElementById('analyze');
+let image=null;
+
+photo.onchange=()=>{
+ const file=photo.files[0];
+ if(!file)return;
+ image=new Image();
+ image.onload=()=>{
+  preview.src=image.src;
+  preview.hidden=false;
+  analyze.disabled=false;
+  document.getElementById('status').textContent="تم تحميل الصورة.";
+ };
+ image.src=URL.createObjectURL(file);
+};
+
+analyze.onclick=async()=>{
+ if(!image)return;
+ analyze.disabled=true;
+ const status=document.getElementById('status');
+ const signal=document.getElementById('signal');
+ signal.textContent="جارٍ التحليل...";
+ status.textContent="جارٍ قراءة النصوص وفحص الشارت. انتظر...";
+
+ try{
+  let text="";
+  if(window.Tesseract){
+   const result=await Tesseract.recognize(image,"eng");
+   text=result.data.text||"";
+  }
+
+  const upper=text.toUpperCase();
+  const pairMatch=upper.match(/[A-Z]{3}\s*\/?\s*[A-Z]{3}(?:\s+OTC)?/);
+  const priceMatch=upper.match(/\b\d+\.\d{2,6}\b/);
+  const frameMatch=upper.match(/\b(5S|10S|15S|30S|1M|2M|3M|5M|15M|30M|1H|4H)\b/i);
+  const payoutMatch=upper.match(/\b\d{2,3}\s*%/);
+
+  document.getElementById('pair').textContent=pairMatch?pairMatch[0]:"غير واضح";
+  document.getElementById('price').textContent=priceMatch?priceMatch[0]:"غير واضح";
+  document.getElementById('frame').textContent=frameMatch?frameMatch[0]:"غير واضح";
+  document.getElementById('payout').textContent=payoutMatch?payoutMatch[0]:"غير واضح";
+
+  const canvas=document.createElement('canvas');
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  const w=500,h=300;
+  canvas.width=w;canvas.height=h;
+  ctx.drawImage(image,0,0,w,h);
+
+  const data=ctx.getImageData(0,0,w,h).data;
+  let green=[0,0,0],red=[0,0,0];
+  let count=[0,0,0];
+
+  // فحص الألوان في منطقة الشارت الوسطى
+  for(let y=45;y<255;y+=2){
+   for(let x=35;x<470;x+=2){
+    const i=(y*w+x)*4;
+    const r=data[i],g=data[i+1],b=data[i+2];
+    const band=x<250?0:1;
+    const zone=y<150?0:1;
+    const k=band+zone;
+    if(g>r*1.25 && g>b*1.15 && g>75){
+     green[k]++;count[k]++;
+    }else if(r>g*1.25 && r>b*1.15 && r>75){
+     red[k]++;count[k]++;
+    }
+   }
+  }
+
+  // نحتاج بيانات لونية كافية، وإلا ننتظر
+  const total=green.reduce((a,b)=>a+b,0)+red.reduce((a,b)=>a+b,0);
+  const recentGreen=green[1]+green[3];
+  const recentRed=red[1]+red[3];
+  const previousGreen=green[0]+green[2];
+  const previousRed=red[0]+red[2];
+
+  let decision="WAIT";
+  let explanation="الصورة لا تقدم أدلة لونية كافية أو واضحة. لا توجد صفقة.";
+
+  if(total>180){
+   if(recentGreen>recentRed*1.8 &&
+      recentGreen>previousGreen*1.15){
+    decision="CALL";
+    explanation="الألوان الخضراء أكثر في الجزء الأخير من الصورة. هذه ملاحظة بصرية فقط وليست تأكيدًا للصعود.";
+   }else if(recentRed>recentGreen*1.8 &&
+      recentRed>previousRed*1.15){
+    decision="PUT";
+    explanation="الألوان الحمراء أكثر في الجزء الأخير من الصورة. هذه ملاحظة بصرية فقط وليست تأكيدًا للهبوط.";
+   }else{
+    explanation="الألوان متقاربة أو متعارضة. الأفضل الانتظار.";
+   }
+  }else{
+   explanation="لم نستطع تمييز شموع الشارت بدرجة كافية. جرّب صورة أوضح ومقصوصة على الشارت فقط.";
+  }
+
+  signal.textContent=decision;
+  signal.style.color=decision==="CALL"?"#39d9a0":
+   decision==="PUT"?"#ff6878":"#ffd166";
+
+  document.getElementById('reason').textContent=explanation;
+  document.getElementById('duration').textContent=
+   frameMatch?"لا يمكن ضمان مدة من الصورة؛ الفريم المقروء "+frameMatch[0]:
+   "غير قابلة للتحديد من الصورة";
+
+  status.textContent="انتهى الفحص. راجع البيانات المستخرجة.";
+ }catch(e){
+  signal.textContent="WAIT";
+  document.getElementById('reason').textContent=
+   "تعذر تحليل الصورة. تأكد من اتصال الإنترنت وجرب صورة أخرى.";
+  status.textContent="حدث خطأ أثناء التحليل.";
+ }
+ analyze.disabled=false;
+};
+</script>
+</body>
+</html>
